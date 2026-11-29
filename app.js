@@ -328,6 +328,8 @@ $('#dlg').addEventListener('click', async e => {
   if (e.target.id === 'pickgo') return chooseRoom(e.target.dataset.cid, e.target);
   if (e.target.closest('[data-print]')) return printDoc(e.target.closest('[data-print]').dataset.print);
   if (e.target.id === 'impan') return showImport();
+  if (e.target.id === 'pian') return showProgImp();
+  if (e.target.id === 'pigo') return runProgImp(e.target);
   if (e.target.id === 'impgo') return runImport(e.target);
   if (e.target.id !== 'del') return;
   const b = e.target, ed = S.editing;
@@ -766,6 +768,66 @@ async function exportRetreat(id, btn) {
   } catch (x) { toast(dbErr(x)) } btn.disabled = false;
 }
 
+/* ---------- import d'un programme (texte collé) ---------- */
+// Une ligne par activité :  Jour | début | fin | activité | type | lieu
+// Jour : « J1 », « Jour 2 », « jeudi », « 18/12/2026 »… (J1 = jour d'arrivée de la retraite)
+const JOURS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+function hhmm(s) { const m = String(s || '').trim().toLowerCase().match(/^(\d{1,2})\s*[h:.]\s*(\d{0,2})$/); return m ? `${m[1].padStart(2, '0')}:${(m[2] || '00').padStart(2, '0')}` : '' }
+function guessType(t, title) {
+  const s = norm(t + ' ' + title);
+  if (TYPES[t]) return t;
+  if (/messe|liturgie|qodas|kodas/.test(s)) return 'Messe';
+  if (/tasbeha|louange|office|priere|agpeya|vepres|complies|laudes/.test(s)) return 'Office / prière';
+  if (/cours|enseignement|catechese|conference/.test(s)) return 'Enseignement';
+  if (/silence|meditation/.test(s)) return 'Temps de silence';
+  if (/confession|accompagnement|entretien|questions/.test(s)) return 'Accompagnement';
+  if (/repas|diner|dejeuner|gouter|collation|petit-dejeuner/.test(s)) return 'Repas';
+  if (/atelier|partage|jeu|bilan|envoi|presentation/.test(s)) return 'Partage';
+  return 'Temps libre';
+}
+function dayOf(tok, r) {
+  const s = norm(tok); let m;
+  if ((m = s.match(/^j(?:our)?\s*(\d+)$/))) { const d = new Date(r.debut + 'T12:00'); d.setDate(d.getDate() + (+m[1] - 1)); return d.toISOString().slice(0, 10) }
+  const k = JOURS.indexOf(s); if (k >= 0) { for (let i = 0; i < 14; i++) { const d = new Date(r.debut + 'T12:00'); d.setDate(d.getDate() + i); if (d.getDay() === k) return d.toISOString().slice(0, 10) } }
+  return toISO(tok);
+}
+function parseProg(txt, r) {
+  const out = [], bad = [];
+  String(txt || '').split(/\r?\n/).forEach((line, n) => {
+    if (!line.trim() || /^\s*(jour\s*[|;\t]|#)/i.test(line)) return;
+    const c = line.split(/\s*[|;\t]\s*/);
+    const date = dayOf(c[0] || '', r), heure = hhmm(c[1]), fin = hhmm(c[2]), titre = (c[3] || '').trim();
+    if (!date || !heure || !titre) { bad.push(n + 1); return }
+    out.push({date, heure, fin, titre, type: guessType((c[4] || '').trim(), titre), lieu: (c[5] || '').trim(), intervenant: (c[6] || '').trim()});
+  });
+  return {out, bad};
+}
+function progImpDlg() {
+  openDlg(`<h2>Importer un programme</h2>
+   <p class="dim" style="margin-top:0">Une ligne par activité : <b>Jour | début | fin | activité | type | lieu</b>. Le jour peut être « J1 » (jour d’arrivée), « J2 »… ou « jeudi », ou une date. Le type est deviné s’il manque.</p>
+   <label><span>Programme</span><textarea id="pitxt" rows="10" placeholder="J1 | 15h30 | | Départ de l’église | Temps libre | Parking&#10;J1 | 19h00 | 20h00 | Dîner | Repas |"></textarea></label>
+   <label class="chk"><input type="checkbox" id="pirepl"> Remplacer le programme actuel (${S.prog.length} activité${S.prog.length > 1 ? 's' : ''})</label>
+   <div id="piprev"></div><p class="bad" id="err" role="alert"></p>
+   <div class="acts"><span class="sp"></span><button type="button" data-close>Annuler</button><button type="button" id="pian">Vérifier</button><button type="button" class="pri" id="pigo" disabled>Importer</button></div>`, {col: 'import'});
+}
+let PIMP = null;
+function showProgImp() {
+  const r = S.ret, {out, bad} = parseProg($('#pitxt').value, r); PIMP = null; const go = $('#pigo'); go.disabled = true; go.textContent = 'Importer';
+  $('#err').textContent = bad.length ? `Ligne${bad.length > 1 ? 's' : ''} ignorée${bad.length > 1 ? 's' : ''} (jour, heure ou activité manquant) : ${bad.join(', ')}` : '';
+  if (!out.length) { $('#piprev').innerHTML = ''; return }
+  const outside = out.filter(p => p.date < r.debut || p.date > r.fin).length;
+  $('#piprev').innerHTML = `<p class="note"><b>${out.length}</b> activité${out.length > 1 ? 's' : ''} sur ${new Set(out.map(p => p.date)).size} jour(s).${outside ? ` ⚠️ ${outside} en dehors des dates de la retraite.` : ''}</p><div class="scroll" style="max-height:260px;overflow:auto"><table><thead><tr><th>Jour</th><th>Heure</th><th>Activité</th><th>Type</th></tr></thead><tbody>${out.map(p => `<tr><td>${fmt(p.date, {weekday:'short', day:'numeric', month:'short'})}</td><td>${esc(p.heure)}${p.fin ? '–' + esc(p.fin) : ''}</td><td>${esc(p.titre)}${p.lieu ? ` <span class="dim">· ${esc(p.lieu)}</span>` : ''}</td><td><span class="dot" style="background:${TYPES[p.type]}"></span>${esc(p.type)}</td></tr>`).join('')}</tbody></table></div>`;
+  PIMP = out; go.disabled = false; go.textContent = `Importer ${out.length} activité${out.length > 1 ? 's' : ''}`;
+}
+async function runProgImp(btn) {
+  if (!PIMP) return; btn.disabled = true; btn.textContent = 'Import en cours…';
+  try {
+    const repl = $('#pirepl').checked, ops = [...(repl ? S.prog.map(p => ['del', p.id]) : []), ...PIMP.map(p => ['add', p])];
+    for (let k = 0; k < ops.length; k += 400) { const b = writeBatch(db); ops.slice(k, k + 400).forEach(([t, x]) => t === 'del' ? b.delete(doc(db, 'retraites', S.rid, 'programme', x)) : b.set(doc(collection(db, 'retraites', S.rid, 'programme')), x)); await b.commit() }
+    closeDlg(); toast(`${PIMP.length} activités importées.`); PIMP = null;
+  } catch (x) { btn.disabled = false; btn.textContent = 'Réessayer'; $('#err').textContent = dbErr(x) }
+}
+
 /* ---------- vues ---------- */
 const waPhone = t => { let d = String(t || '').replace(/[^\d+]/g, ''); if (d.startsWith('+')) d = d.slice(1); else if (d.startsWith('00')) d = d.slice(2); else if (/^0\d{9}$/.test(d)) d = '33' + d.slice(1); return d };
 const dueOf = (i, r) => i.statut === 'Confirmée' && (+r.prix || 0) > 0 ? Math.max(0, (+r.prix || 0) - (+i.montant || 0)) : 0;
@@ -824,7 +886,7 @@ function slotNow(P, p) { // activité en cours aujourd'hui ?
 }
 function vProg(r) {
   const ed = ADM(), first = !S.toolsKey.endsWith('prog' + r.id + ed);
-  tools('prog' + r.id + ed, `<div class="tools"><h2>Programme de la retraite</h2>${ed ? '<button class="pri" data-new="programme">Ajouter une activité</button>' : ''}</div>`);
+  tools('prog' + r.id + ed, `<div class="tools"><h2>Programme de la retraite</h2>${ed ? '<button id="progimp">Importer un programme</button><button class="pri" data-new="programme">Ajouter une activité</button>' : ''}</div>`);
   const P = [...S.prog].sort((a, b) => ((a.date || '') + (a.heure || '')).localeCompare((b.date || '') + (b.heure || '')));
   if (!P.length) { $('#list').innerHTML = ed ? '<div class="empty"><h3>Le programme est vide</h3><p>Offices, enseignements, temps de silence et repas, jour après jour.</p><button class="pri" data-new="programme">Ajouter une activité</button></div>' : '<div class="empty"><h3>Programme à venir</h3><p>Le programme détaillé sera publié ici prochainement.</p></div>'; return }
   const days = [...new Set(P.map(p => p.date))], t = today(), tn = nowHM();
@@ -988,6 +1050,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.new === 'rubrique') return form('rubrique', null, {});
   if (b.id === 'annpub') return publishAnn();
   if (b.id === 'importbtn') return importDlg();
+  if (b.id === 'progimp') return progImpDlg();
   if (b.id === 'printbtn') return printDlg();
   if (b.dataset.avis) { if (b.dataset.avis !== S.rid) setRetreat(b.dataset.avis); location.hash = 'avis'; return }
   if (b.dataset.export) return exportRetreat(b.dataset.export, b);
@@ -1024,7 +1087,7 @@ document.addEventListener('change', async e => {
   if (t.id === 'deadline') { try { await updateDoc(doc(db, 'retraites', S.rid), {dateLimiteChambres: t.value, limiteChambresTs: t.value ? endOfDay(t.value) : null}); toast(t.value ? 'Date limite enregistrée.' : 'Date limite retirée.') } catch (x) { toast(dbErr(x)) } return }
   if (t.dataset.assign && t.value) { t.disabled = true; return assign(t.value, t.dataset.assign) }
 });
-document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; render() } if (e.target.id === 'qa') { S.qa = e.target.value; render() } if (e.target.id === 'imptxt') { IMP = null; const g = $('#impgo'); if (g) { g.disabled = true; g.textContent = 'Importer' } } });
+document.addEventListener('input', e => { if (e.target.id === 'pitxt') { PIMP = null; const g = $('#pigo'); if (g) { g.disabled = true; g.textContent = 'Importer' } } if (e.target.id === 'q') { S.q = e.target.value; render() } if (e.target.id === 'qa') { S.qa = e.target.value; render() } if (e.target.id === 'imptxt') { IMP = null; const g = $('#impgo'); if (g) { g.disabled = true; g.textContent = 'Importer' } } });
 setInterval(() => { if (!$('#app').hidden && !S.editing && ['programme', 'accueil'].includes(view()) && !document.activeElement.matches('input,textarea,select')) render() }, 60000);
 document.addEventListener('toggle', e => { const d = e.target; if (!d.matches || !d.matches('details.txt')) return; S.openTx = S.openTx || new Set(); d.open ? S.openTx.add(d.dataset.tx) : S.openTx.delete(d.dataset.tx); if (d.open) fillImages(d) }, true);
 document.addEventListener('submit', e => { if (e.target.id === 'avisform') { e.preventDefault(); sendAvis(e.target) } });
