@@ -44,7 +44,8 @@ service cloud.firestore {
     }
     function beforeDeadline(rid) {
       let r = get(retPath(rid)).data;
-      return r.get('limiteChambresTs', null) == null || request.time < r.limiteChambresTs;
+      return r.get('hebergement', 'chambres') != 'dortoir'
+        && (r.get('limiteChambresTs', null) == null || request.time < r.limiteChambresTs);
     }
 
     // Premier remplissage du profil : sexe + date de naissance, une seule fois.

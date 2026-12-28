@@ -64,7 +64,8 @@ const S = {fiches:[], textes:[], avis:[], myAvis:null, user:null, admin:false, r
 let unsubs = [], retUnsub = null, orgUnsub = null;
 const stopAll = () => { unsubs.forEach(u => u()); unsubs = []; retUnsub && retUnsub(); retUnsub = null; orgUnsub && orgUnsub(); orgUnsub = null };
 const ADM = () => S.admin && !S.preview;          // vue organisateur (hors aperçu)
-const V = () => ADM() ? V_ADMIN : V_PART;
+const V = () => { const v = ADM() ? V_ADMIN : V_PART; return dortoir(S.ret) ? {...v, chambres: 'Hébergement'} : v };
+const dortoir = r => !!r && r.hebergement === 'dortoir';
 // Personne affichée côté retraitant : soi-même, ou en aperçu un inscrit / un exemple.
 function ME() {
   if (!S.preview) return S.me;
@@ -277,7 +278,7 @@ function open_() { const r = S.ret; return !!r && (!r.limiteChambresTs || r.limi
 
 /* ---------- formulaires ---------- */
 const F = {
-  retraites: {t:'retraite', f:[['titre','Titre','text',1],['theme','Thème'],['debut','Arrivée','date',1],['fin','Départ','date',1],['lieu','Lieu'],['animateur','Prédicateur / animateur'],['capacite','Capacité (personnes)','number'],['prix','Prix par personne (€)','number'],['accueil','Horaires d’accueil et de départ'],['dateLimiteChambres','Date limite du choix des chambres','date'],['description','Présentation courte','textarea']]},
+  retraites: {t:'retraite', f:[['titre','Titre','text',1],['theme','Thème'],['debut','Arrivée','date',1],['fin','Départ','date',1],['lieu','Lieu'],['animateur','Prédicateur / animateur'],['capacite','Capacité (personnes)','number'],['prix','Prix par personne (€)','number'],['accueil','Horaires d’accueil et de départ'],['hebergement','Hébergement',[['chambres','Chambres au choix des retraitants'],['dortoir','Dortoir commun (pas de choix)']]],['dateLimiteChambres','Date limite du choix des chambres','date'],['hebergementInfo','Infos sur l’hébergement (dortoir, affaires à prévoir…)','textarea'],['description','Présentation courte','textarea']]},
   inscrits: {t:'inscription', f:[['prenom','Prénom','text',1],['nom','Nom','text',1],['email','E-mail (sert à la connexion)','email',1],['tel','Téléphone','tel'],['ville','Ville'],['statut','Statut',STATUTS],['sexe','Sexe',[['','— Non renseigné —'],['H','Homme'],['F','Femme']]],['naissance','Date de naissance','date'],['montant','Montant réglé (€)','number'],['chambreId','Chambre','chambre'],['regime','Régime alimentaire (visible par le retraitant)']]},
   fiche: {t:'fiche', f:[['urgenceNom','Personne à contacter en cas d’urgence (nom, lien)'],['urgenceTel','Téléphone d’urgence','tel'],['allergies','Allergies (détail)','textarea'],['sante','Santé : traitements, handicap, informations utiles','textarea'],['remarques','Remarques du retraitant','textarea'],['notesOrg','Notes des organisateurs','textarea']]},
   chambres: {t:'chambre', f:[['nom','Nom de la chambre','text',1],['type','Réservée aux',[['H','Hommes'],['F','Femmes']]],['lits','Nombre de places','number',1],['batiment','Bâtiment / étage'],['pmr','Accessible PMR',['Non','Oui']]]},
@@ -808,6 +809,11 @@ function parseProg(txt, r) {
   });
   return {out, bad};
 }
+async function setHebMode(mode) {
+  const msg = mode === 'dortoir' ? 'Passer en dortoir commun ? Les retraitants n’auront plus de chambre à choisir (les chambres saisies sont conservées).' : 'Repasser aux chambres au choix ? Les retraitants pourront choisir leur chambre jusqu’à la date limite.';
+  if (!confirm(msg)) return;
+  try { await updateDoc(doc(db, 'retraites', S.rid), {hebergement: mode}); toast(mode === 'dortoir' ? 'Hébergement : dortoir commun.' : 'Hébergement : chambres au choix.') } catch (x) { toast(dbErr(x)) }
+}
 async function toggleProgPub() {
   const pub = !progPub(S.ret);
   if (pub && !confirm('Publier le programme ? Tous les retraitants confirmés pourront le voir dans l’application.')) return;
@@ -930,7 +936,7 @@ function vHome(r) {
     <dl><dt>Dates</dt><dd>Du ${fmt(r.debut, {weekday:'long', day:'numeric', month:'long'})}<br>au ${fmt(r.fin, {weekday:'long', day:'numeric', month:'long', year:'numeric'})}${nuits ? ` · ${nuits} nuit${nuits > 1 ? 's' : ''}` : ''}</dd>
     ${r.accueil ? `<dt>Horaires</dt><dd>${esc(r.accueil)}</dd>` : ''}${r.lieu ? `<dt>Lieu</dt><dd>${esc(r.lieu)}</dd>` : ''}${r.animateur ? `<dt>Prédicateur</dt><dd>${esc(r.animateur)}</dd>` : ''}</dl>
     ${r.description ? `<p>${esc(r.description)}</p>` : ''}`, ['infos', 'Toutes les infos pratiques'])}
-  ${card('Ma chambre', ch ? `<p class="big">${esc(ch.nom)}</p><p class="dim">${[TYPE[ch.type] && 'Chambre ' + TYPE[ch.type].toLowerCase(), ch.batiment, ch.pmr === 'Oui' && 'accessible PMR'].filter(Boolean).map(esc).join(' · ')}</p><div class="frac"><b>${ch.occupes || 0}/${ch.lits}</b> <span class="dim">places occupées</span></div>${isOpen && lim ? `<p class="dim">Vous pouvez encore changer jusqu’au ${fmt(lim, {day:'numeric', month:'long'})}.</p>` : ''}`
+  ${dortoir(r) ? card('Hébergement', `<p class="big">Dortoir commun</p><p>Aucune chambre à choisir.</p>`, ['chambres', 'Infos sur l’hébergement']) : card('Ma chambre', ch ? `<p class="big">${esc(ch.nom)}</p><p class="dim">${[TYPE[ch.type] && 'Chambre ' + TYPE[ch.type].toLowerCase(), ch.batiment, ch.pmr === 'Oui' && 'accessible PMR'].filter(Boolean).map(esc).join(' · ')}</p><div class="frac"><b>${ch.occupes || 0}/${ch.lits}</b> <span class="dim">places occupées</span></div>${isOpen && lim ? `<p class="dim">Vous pouvez encore changer jusqu’au ${fmt(lim, {day:'numeric', month:'long'})}.</p>` : ''}`
      : isOpen ? `<p class="big">À choisir</p><p>Choisissez votre chambre${lim ? ` avant le <b>${fmt(lim, {weekday:'long', day:'numeric', month:'long'})}</b>` : ''}.</p>` : '<p class="big">—</p><p>Le choix est terminé : les organisateurs vous attribueront une chambre.</p>',
      ['chambres', ch ? 'Voir les chambres' : 'Choisir ma chambre'])}
   ${cur ? card('En ce moment', `<p class="big">${esc(cur.titre)}</p><p>Jusqu’à ${esc(cur.fin || (next && next.date === cur.date ? next.heure : '—'))}${cur.lieu ? ' · ' + esc(cur.lieu) : ''}</p>`, ['programme', 'Programme du jour']) : ''}
@@ -942,7 +948,13 @@ function vHome(r) {
 }
 
 const beds = (o, n) => `<div class="beds" aria-hidden="true">${Array.from({length: Math.max(n, o)}, (_, k) => `<i class="${k < o ? (k >= n ? 'x' : 'f') : ''}"></i>`).join('')}</div>`;
+const HEB_DEFAUT = 'Pas de chambre à choisir : tout le monde dort en dortoir commun. Les organisateurs vous donneront les détails sur place.';
+function vDortoirPart(r) {
+  tools('heb' + r.id, '<div class="tools"><h2>Hébergement</h2></div>');
+  $('#list').innerHTML = `<article class="room mine heb"><header><div><h3>Dortoir commun</h3><span class="dim">${esc(r.lieu || '')}</span></div><span class="tag ok">Aucun choix à faire</span></header><p class="pre">${withTel(r.hebergementInfo || HEB_DEFAUT)}</p></article>`;
+}
 function vRoomsPart(r) {
+  if (dortoir(r)) return vDortoirPart(r);
   const me = ME(), isOpen = open_();
   tools('chp' + r.id, '<div class="tools"><h2>Les chambres</h2></div>');
   const L = S.rooms.filter(c => c.type === me.sexe).sort(byName);
@@ -975,9 +987,21 @@ async function chooseRoom(cid, btn) {
   } catch (x) { btn && (btn.disabled = false); closeDlg(); toast(x.userMsg || (x.code === 'permission-denied' ? 'Choix impossible : la date limite est peut-être passée.' : dbErr(x))) }
 }
 
+const hebBar = r => `<div class="pubbar ${dortoir(r) ? 'off' : 'on'}"><span><b>Hébergement :</b> ${dortoir(r) ? 'dortoir commun, les retraitants n’ont rien à choisir.' : 'chambres, choisies par les retraitants.'}</span><button id="hebmode" data-mode="${dortoir(r) ? 'chambres' : 'dortoir'}">${dortoir(r) ? 'Passer aux chambres au choix' : 'Passer en dortoir commun'}</button></div>`;
 function vRoomsAdmin(r) {
+  if (dortoir(r)) {
+    const A = S.ins.filter(i => i.statut === 'Confirmée'), h = A.filter(i => i.sexe === 'H').length, f = A.filter(i => i.sexe === 'F').length;
+    tools('hba' + r.id, `<div class="tools"><h2>Hébergement</h2></div>${hebBar(r)}`);
+    if (document.activeElement && document.activeElement.id === 'hebinfo') return;
+    $('#list').innerHTML = `<article class="room heb"><header><div><h3>Dortoir commun</h3><span class="dim">${A.length} confirmé${A.length > 1 ? 's' : ''} · ${h} homme${h > 1 ? 's' : ''} · ${f} femme${f > 1 ? 's' : ''}</span></div></header>
+      <label class="dim" for="hebinfo">Ce que voient les retraitants (organisation des dortoirs, affaires à apporter…) :</label>
+      <textarea id="hebinfo" rows="6" placeholder="${esc(HEB_DEFAUT)}">${esc(r.hebergementInfo || '')}</textarea>
+      <p><button class="pri" id="hebsave">Enregistrer</button></p></article>
+      ${S.rooms.length ? `<p class="dim">Les ${S.rooms.length} chambre${S.rooms.length > 1 ? 's' : ''} déjà saisie${S.rooms.length > 1 ? 's sont conservées' : ' est conservée'} et réapparaîtr${S.rooms.length > 1 ? 'ont' : 'a'} si vous repassez aux chambres au choix.</p>` : ''}`;
+    return;
+  }
   const others = S.rets.filter(x => x.id !== r.id);
-  tools('cha' + r.id, `<div class="tools"><h2>Chambres</h2><button id="recount">Recompter</button>${others.length ? `<select id="copyfrom" aria-label="Copier les chambres d’une autre retraite"><option value="">Copier les chambres de…</option>${others.map(x => `<option value="${esc(x.id)}">${esc(x.titre)}</option>`).join('')}</select>` : ''}<button class="pri" data-new="chambres">Ajouter une chambre</button></div>
+  tools('cha' + r.id, `<div class="tools"><h2>Chambres</h2><button id="recount">Recompter</button>${others.length ? `<select id="copyfrom" aria-label="Copier les chambres d’une autre retraite"><option value="">Copier les chambres de…</option>${others.map(x => `<option value="${esc(x.id)}">${esc(x.titre)}</option>`).join('')}</select>` : ''}<button class="pri" data-new="chambres">Ajouter une chambre</button></div>${hebBar(r)}
    <div class="note deadline"><span>Date limite du choix par les retraitants :</span><input type="date" id="deadline" value="${esc(r.dateLimiteChambres || '')}" aria-label="Date limite du choix des chambres"><span class="dim">Après cette date, seuls les organisateurs peuvent attribuer les chambres.</span></div>`);
   const dl = $('#deadline'); if (dl && dl.value !== (r.dateLimiteChambres || '') && document.activeElement !== dl) dl.value = r.dateLimiteChambres || '';
   const A = S.ins.filter(i => i.statut === 'Confirmée');
@@ -1068,6 +1092,8 @@ document.addEventListener('click', async e => {
   if (b.id === 'importbtn') return importDlg();
   if (b.id === 'progimp') return progImpDlg();
   if (b.id === 'progpub') return toggleProgPub();
+  if (b.id === 'hebmode') return setHebMode(b.dataset.mode);
+  if (b.id === 'hebsave') { b.disabled = true; try { await updateDoc(doc(db, 'retraites', S.rid), {hebergementInfo: $('#hebinfo').value.trim()}); toast('Infos d’hébergement enregistrées.') } catch (x) { toast(dbErr(x)) } b.disabled = false; return }
   if (b.id === 'printbtn') return printDlg();
   if (b.dataset.avis) { if (b.dataset.avis !== S.rid) setRetreat(b.dataset.avis); location.hash = 'avis'; return }
   if (b.dataset.export) return exportRetreat(b.dataset.export, b);

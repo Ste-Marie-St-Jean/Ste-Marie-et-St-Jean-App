@@ -332,3 +332,7 @@ a.btn{border:1px solid var(--line);color:var(--vi);background:var(--bg)}
 .pubbar.on{background:#eef6ec;border-color:#9cc59a}
 .pubbar.off{background:#fbf3e2;border-color:var(--gold)}
 .pubbar span{flex:1 1 240px}
+/* Dortoir commun */
+.room.heb{max-width:640px}
+.room.heb textarea{margin:8px 0 4px;resize:vertical}
+.room.heb .pre{margin:12px 0 0;white-space:pre-wrap}
