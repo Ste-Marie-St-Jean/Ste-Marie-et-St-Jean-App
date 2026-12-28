@@ -329,8 +329,9 @@ a.btn{border:1px solid var(--line);color:var(--vi);background:var(--bg)}
 .pdfbtn span{font-size:16px;font-weight:600}.pdfbtn small{margin-left:auto;font-size:13px;color:var(--mut);font-weight:400}
 /* Publication du programme */
 .pubbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:space-between;padding:10px 14px;border-radius:6px;margin:0 0 18px;font-size:15px;border:1px solid}
-.pubbar.on{background:#eef6ec;border-color:#9cc59a}
-.pubbar.off{background:#fbf3e2;border-color:var(--gold)}
+.pubbar{color:var(--ink)}
+.pubbar.on{background:light-dark(#eef6ec,#16271d);border-color:light-dark(#9cc59a,#3f6b4f)}
+.pubbar.off{background:light-dark(#fbf3e2,#2b2214);border-color:var(--gold)}
 .pubbar span{flex:1 1 240px}
 /* Dortoir commun */
 .room.heb{max-width:640px}
