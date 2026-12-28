@@ -99,8 +99,9 @@ service cloud.firestore {
       allow read: if isAdmin() || isParticipant(rid);
       allow write: if isAdmin();
 
+      // Programme : lisible par les retraitants seulement une fois publié (progPublie absent = publié).
       match /programme/{pid} {
-        allow read: if isAdmin() || isParticipant(rid);
+        allow read: if isAdmin() || (isParticipant(rid) && get(retPath(rid)).data.get('progPublie', true) == true);
         allow write: if isAdmin();
       }
 

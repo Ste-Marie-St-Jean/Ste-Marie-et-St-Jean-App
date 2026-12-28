@@ -194,8 +194,14 @@ function subRetreat(onFirst) {
   S.prog = []; S.rooms = []; S.ins = []; S.textes = []; S.avis = []; S.myAvis = null; S.toolsKey = '';
   const rid = S.rid, base = ['retraites', rid];
   const fail = e => { $('#msg').innerHTML = `<p class="note">${esc(dbErr(e))}</p>` };
-  unsubs.push(onSnapshot(doc(db, ...base), s => { S.ret = s.exists() ? {id: s.id, ...s.data()} : null; render() }, fail));
-  unsubs.push(onSnapshot(collection(db, ...base, 'programme'), s => { S.prog = s.docs.map(d => ({id: d.id, ...d.data()})); render() }, fail));
+  // Programme : les retraitants ne le reçoivent que s'il est publié (contrôlé aussi par les règles).
+  let progUnsub = null;
+  const subProg = on => {
+    if (on && !progUnsub) progUnsub = onSnapshot(collection(db, ...base, 'programme'), s => { S.prog = s.docs.map(d => ({id: d.id, ...d.data()})); render() }, fail);
+    if (!on && progUnsub) { progUnsub(); progUnsub = null; S.prog = [] }
+  };
+  unsubs.push(() => subProg(false));
+  unsubs.push(onSnapshot(doc(db, ...base), s => { S.ret = s.exists() ? {id: s.id, ...s.data()} : null; subProg(S.admin || progPub(S.ret)); render() }, fail));
   unsubs.push(onSnapshot(collection(db, ...base, 'textes'), s => { S.textes = s.docs.map(d => ({id: d.id, ...d.data()})); render() }, fail));
   unsubs.push(onSnapshot(collection(db, ...base, 'chambres'), s => { S.rooms = s.docs.map(d => ({id: d.id, ...d.data()})); render() }, fail));
   if (S.admin) unsubs.push(onSnapshot(collection(db, ...base, 'inscrits'), s => { S.ins = s.docs.map(d => ({id: d.id, ...d.data()})); render() }, fail));
@@ -802,6 +808,13 @@ function parseProg(txt, r) {
   });
   return {out, bad};
 }
+async function toggleProgPub() {
+  const pub = !progPub(S.ret);
+  if (pub && !confirm('Publier le programme ? Tous les retraitants confirmés pourront le voir dans l’application.')) return;
+  if (!pub && !confirm('Masquer le programme ? Les retraitants verront « Programme à venir » jusqu’à sa publication.')) return;
+  try { await updateDoc(doc(db, 'retraites', S.rid), {progPublie: pub}); toast(pub ? 'Programme publié. Pensez à prévenir les retraitants (annonce + WhatsApp).' : 'Programme masqué aux retraitants.') }
+  catch (e) { toast(dbErr(e)) }
+}
 function progImpDlg() {
   openDlg(`<h2>Importer un programme</h2>
    <p class="dim" style="margin-top:0">Une ligne par activité : <b>Jour | début | fin | activité | type | lieu</b>. Le jour peut être « J1 » (jour d’arrivée), « J2 »… ou « jeudi », ou une date. Le type est deviné s’il manque.</p>
@@ -875,6 +888,9 @@ async function bulkStatus(statut, btn) {
   toast((ko ? `${ok} mis à jour, ${ko} en échec.` : `${ok} personne${ok > 1 ? 's' : ''} passée${ok > 1 ? 's' : ''} en « ${statut} ».`) + (cap && statut === 'Confirmée' && conf > cap ? ` Attention : ${conf} confirmés pour ${cap} places.` : ''));
 }
 
+const progPub = r => !!r && r.progPublie !== false;
+// Programme visible dans la vue courante (masqué en aperçu retraitant s'il n'est pas publié)
+const progVisible = () => ADM() || progPub(S.ret) ? S.prog : [];
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 function slotNow(P, p) { // activité en cours aujourd'hui ?
   if (p.date !== today() || !p.heure) return false;
@@ -885,9 +901,9 @@ function slotNow(P, p) { // activité en cours aujourd'hui ?
   const [hh, mm] = p.heure.split(':').map(Number); const end = `${String(Math.min(23, hh + 1)).padStart(2, '0')}:${String(mm).padStart(2, '0')}`; return t < end;
 }
 function vProg(r) {
-  const ed = ADM(), first = !S.toolsKey.endsWith('prog' + r.id + ed);
-  tools('prog' + r.id + ed, `<div class="tools"><h2>Programme de la retraite</h2>${ed ? '<button id="progimp">Importer un programme</button><button class="pri" data-new="programme">Ajouter une activité</button>' : ''}</div>`);
-  const P = [...S.prog].sort((a, b) => ((a.date || '') + (a.heure || '')).localeCompare((b.date || '') + (b.heure || '')));
+  const ed = ADM(), pub = progPub(r), first = !S.toolsKey.endsWith('prog' + r.id + ed + pub);
+  tools('prog' + r.id + ed + pub, `<div class="tools"><h2>Programme de la retraite</h2>${ed ? '<button id="progimp">Importer un programme</button><button class="pri" data-new="programme">Ajouter une activité</button>' : ''}</div>${ed ? `<div class="pubbar ${pub ? 'on' : 'off'}"><span>${pub ? '<b>Programme publié</b> : les retraitants le voient.' : '<b>Programme masqué</b> : les retraitants voient « Programme à venir ». Vous pouvez le préparer tranquillement.'}</span><button id="progpub" class="${pub ? '' : 'pri'}">${pub ? 'Masquer aux retraitants' : 'Publier le programme'}</button></div>` : ''}`);
+  const P = [...progVisible()].sort((a, b) => ((a.date || '') + (a.heure || '')).localeCompare((b.date || '') + (b.heure || '')));
   if (!P.length) { $('#list').innerHTML = ed ? '<div class="empty"><h3>Le programme est vide</h3><p>Offices, enseignements, temps de silence et repas, jour après jour.</p><button class="pri" data-new="programme">Ajouter une activité</button></div>' : '<div class="empty"><h3>Programme à venir</h3><p>Le programme détaillé sera publié ici prochainement.</p></div>'; return }
   const days = [...new Set(P.map(p => p.date))], t = today(), tn = nowHM();
   $('#list').innerHTML = days.map(d => { const n = Math.round((new Date(d) - new Date(r.debut)) / 864e5) + 1, isT = d === t, past = d < t;
@@ -903,7 +919,7 @@ function vHome(r) {
   const nuits = Math.max(0, daysBetween(r.debut, r.fin));
   const when = t < r.debut ? (d => d === 1 ? 'Demain !' : `Dans ${d} jours`)(daysBetween(t, r.debut)) : t <= r.fin ? `En cours · jour ${daysBetween(r.debut, t) + 1}` : 'Retraite terminée';
   const now = new Date(), nowKey = t + ' ' + now.toTimeString().slice(0, 5);
-  const P = [...S.prog].sort((a, b) => ((a.date || '') + (a.heure || '')).localeCompare((b.date || '') + (b.heure || '')));
+  const P = [...progVisible()].sort((a, b) => ((a.date || '') + (a.heure || '')).localeCompare((b.date || '') + (b.heure || '')));
   const cur = P.find(p => slotNow(P, p)), next = P.find(p => `${p.date} ${p.heure}` >= nowKey && p !== cur);
   const px = +r.prix || 0, paid = +me.montant || 0;
   const contact = rubOf(r).find(x => /contact/i.test(x.titre || '') && x.texte);
@@ -1051,6 +1067,7 @@ document.addEventListener('click', async e => {
   if (b.id === 'annpub') return publishAnn();
   if (b.id === 'importbtn') return importDlg();
   if (b.id === 'progimp') return progImpDlg();
+  if (b.id === 'progpub') return toggleProgPub();
   if (b.id === 'printbtn') return printDlg();
   if (b.dataset.avis) { if (b.dataset.avis !== S.rid) setRetreat(b.dataset.avis); location.hash = 'avis'; return }
   if (b.dataset.export) return exportRetreat(b.dataset.export, b);
